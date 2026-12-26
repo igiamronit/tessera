@@ -1006,6 +1006,7 @@ class Engine(QObject):
             log.warning("page buttons not diverted: %s", e)
         self.dimmed = False
         self._apply_brightness(self._target_brightness())
+        self._clear_panel(dev)
         if self.dev is not dev or dev._stop.is_set():
             return  # lost while setting up; _on_lost will report it
         self.device_held = frozenset()
@@ -1014,6 +1015,16 @@ class Engine(QObject):
         self._set_dev_state("connected", dev.firmware)
         if self.cfg["settings"].get("notify_connect", True):
             self.notice.emit("MX Keypad connected", f"Profile: {self.profile()['name']}")
+
+    def _clear_panel(self, dev) -> None:
+        """Black out the whole panel once: keys only redraw their 118x118 squares, and a
+        key's opening shows a few pixels more, so anything another app drew there would stay."""
+        try:
+            half = render.solid_jpeg(D.PANEL, D.PANEL // 2)
+            for y in (0, D.PANEL // 2):
+                dev.write_rect(0, y, D.PANEL, D.PANEL // 2, half)
+        except (D.DeviceError, ValueError) as e:
+            log.info("panel not cleared: %s", e)
 
     def _on_lost(self, why: str) -> None:
         if self.dev is None:

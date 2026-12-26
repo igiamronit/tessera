@@ -89,9 +89,14 @@ def key_origin(index: int) -> tuple[int, int]:
 
 def image_packets(index: int, jpeg: bytes) -> list[bytes]:
     """Split a JPEG tile into the vendor-channel packets for key `index`."""
+    x, y = key_origin(index)
+    return rect_packets(x, y, KEY_SIZE, KEY_SIZE, jpeg)
+
+
+def rect_packets(x: int, y: int, w: int, h: int, jpeg: bytes) -> list[bytes]:
+    """Split a JPEG into the vendor-channel packets that draw it at panel (x, y), size w x h."""
     if not jpeg or len(jpeg) > 0xFFFF:
         raise ValueError("JPEG must be 1..65535 bytes")
-    x, y = key_origin(index)
     first_len = min(len(jpeg), MAX_SINGLE_JPEG)
     rest = jpeg[first_len:]
     chunks = [rest[i:i + PACKET_LEN - NEXT_HEADER_LEN]
@@ -109,7 +114,7 @@ def image_packets(index: int, jpeg: bytes) -> list[bytes]:
     first = bytearray(PACKET_LEN)
     first[0:4] = bytes([REPORT_VENDOR_OUT, 0xFF, 0x02, FN_IMAGE])
     first[4] = part(1)
-    struct.pack_into(">HHHHHH", first, 5, 0x0100, 0x0100, x, y, KEY_SIZE, KEY_SIZE)
+    struct.pack_into(">HHHHHH", first, 5, 0x0100, 0x0100, x, y, w, h)
     first[17] = 0x00
     struct.pack_into(">H", first, 18, len(jpeg))
     first[20:20 + first_len] = jpeg[:first_len]
@@ -424,8 +429,17 @@ class Keypad:
         with self._img_lock:
             return index in self._img_queue
 
+    def write_rect(self, x: int, y: int, w: int, h: int, jpeg: bytes) -> None:
+        """Draw a one-packet JPEG anywhere on the panel, synchronously (e.g. to clear it)."""
+        packets = rect_packets(x, y, w, h, jpeg)
+        if len(packets) != 1:
+            raise ValueError("write_rect takes JPEGs that fit in one packet")
+        self._send(packets, None, f"rect {w}x{h} at ({x}, {y})")
+
     def _write_image(self, index: int, jpeg: bytes) -> None:
-        packets = image_packets(index, jpeg)
+        self._send(image_packets(index, jpeg), index, f"key {index + 1}")
+
+    def _send(self, packets: list[bytes], index: Optional[int], what: str) -> None:
         for attempt in range(REFUSAL_RETRIES + 1):
             with self._tx:
                 wait = self._quiet_until - time.monotonic()
@@ -452,10 +466,10 @@ class Keypad:
                         self._acks.clear()
                     raise DeviceError("no image acknowledgement")
             if status == ACK_ACCEPTED:
-                log.debug("key %d image shown (%d bytes, attempt %d)", index + 1, len(jpeg), attempt + 1)
+                log.debug("%s shown (attempt %d)", what, attempt + 1)
                 return
-            log.info("key %d image refused (%02x %02x), attempt %d", index + 1, *status, attempt + 1)
-            if self._newer_queued(index):
+            log.info("%s refused (%02x %02x), attempt %d", what, *status, attempt + 1)
+            if index is not None and self._newer_queued(index):
                 raise Superseded("superseded")
             time.sleep(REFUSAL_PAUSE * (attempt + 1))
         raise DeviceError("keypad refused the image")

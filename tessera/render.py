@@ -362,6 +362,13 @@ def face_pixmap(face: dict, size: int) -> QPixmap:
     return QPixmap.fromImage(render_face(face, size))
 
 
+def solid_jpeg(w: int, h: int, color: str = "#000000") -> bytes:
+    """A one-packet JPEG of a single colour, any size."""
+    img = QImage(w, h, QImage.Format.Format_RGB32)
+    img.fill(QColor(color))
+    return to_jpeg(img)
+
+
 def blank_jpeg() -> bytes:
     return face_jpeg({"bg": "#000000"})
 

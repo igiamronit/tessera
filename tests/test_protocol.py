@@ -47,6 +47,12 @@ class ProtocolTests(unittest.TestCase):
                 self.assertEqual(ours, ref, f"size {size} key {idx}")
                 self.assertTrue(all(len(p) == 4095 for p in ours))
 
+    def test_rect_packets_place_any_rectangle(self):
+        import struct
+        (p,) = D.rect_packets(0, 240, 480, 240, b"\xff\xd8" + bytes(100))
+        self.assertEqual(struct.unpack_from(">HHHH", p, 9), (0, 240, 480, 240))
+        self.assertEqual(D.rect_packets(23, 6, 118, 118, b"x" * 50), D.image_packets(0, b"x" * 50))
+
     def test_key_origins(self):
         self.assertEqual(D.key_origin(0), (23, 6))
         self.assertEqual(D.key_origin(4), (181, 164))
