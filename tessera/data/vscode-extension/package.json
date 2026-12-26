@@ -1,0 +1,21 @@
+{
+  "name": "tessera-vscode",
+  "displayName": "Tessera keypad helper",
+  "description": "Lets the Tessera MX Keypad app run VS Code commands and know when the Claude Code chat is the active tab.",
+  "publisher": "tessera",
+  "version": "1.0.3",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "ui"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js"
+}

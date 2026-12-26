@@ -1,0 +1,63 @@
+# How Tessera works
+
+Notes for reading or changing the code.
+
+## Layout of the code
+
+| Module | What it does |
+|---|---|
+| `device.py` | Talks to the keypad over Linux hidraw: key events, page buttons, brightness, key images |
+| `render.py` | Draws a key (icon, label, live values, pressed look) into a 118×118 JPEG |
+| `engine.py` | The core: picks the layout, handles presses, holds, double-presses, combos and pages, keeps the keys up to date |
+| `config.py` | Settings file: defaults, the starter layouts, validation and migration between versions |
+| `actions.py` | Runs what a key does, on its own thread: shortcuts, typing, apps, media, KDE actions, VS Code commands |
+| `uinput.py` | The virtual keyboard used for shortcuts and typing |
+| `system.py` | Desktop integration over D-Bus: KWin, KDE global shortcuts, media players, notifications, screen lock, Tessera's own D-Bus service |
+| `live.py` | Live values for keys: clock, CPU, RAM, battery, mic, volume, now playing, command output |
+| `vscode.py` + `data/vscode-extension/` | The VS Code helper and the socket Tessera uses to reach it |
+| `password.py`, `secret.py` | Where the Password key may type, and where the password is stored |
+| `lockscreen.py` | Lock-screen picture and the unlock sequence |
+| `ctl.py` | `tessera ctl` |
+| `gui/` | The window |
+
+## The keypad
+
+The MX Keypad (USB `046d:c354`) is one HID device with two channels:
+
+- **HID++ 2.0** (report `0x11`): device info, brightness (feature `0x8040`), and the two page buttons, which are diverted through ReprogControlsV4 (`0x1b04`) so they reach Tessera instead of acting on their own.
+- **A vendor channel** (reports `0x13` in, `0x14` out): key events list the keys held right now; key images go out as baseline JPEGs of at most about 4 KB, placed on the 480×480 panel. The device acknowledges each image, or refuses it when it arrives too soon after another command.
+
+`device.py` keeps one queue of pictures to send, at most one per key, oldest first, so every key gets its turn. It retries refused images, waits briefly after HID++ commands, and drops a picture when a newer one for the same key is waiting. `tools/probe.py` is the read-only probe that maps the device's features.
+
+## Following windows
+
+On Wayland, apps can't see which window is active. Tessera loads a small KWin script that reports the active window over D-Bus (`ActiveWindowEx` on `org.tessera.Tessera`). If the script stays silent after loading, Tessera reloads it.
+
+Apps started in the background aren't allowed to take focus on Wayland. So after a key opens an app or a link, a one-shot KWin script gives the new window focus, or raises the app's existing window. KWin's own window switcher (`/WindowsRunner`) finds windows by title, for example YouTube Music.
+
+## Typing and the Password key
+
+Shortcuts and text go through a virtual keyboard on `/dev/uinput`. `setup/grant-access.sh` installs a udev rule with `TAG+="uaccess"`, so only the user at the computer can use it and the keypad.
+
+The Password key decides where it may type from the window in front and the process asking:
+
+- the screen locker;
+- KDE's polkit dialog;
+- a Konsole session whose foreground process is `sudo`/`su` running as root, which gets the password through Konsole's D-Bus `sendText` rather than the keyboard;
+- a VS Code terminal in the same state, through the helper.
+
+It checks again right before typing and before Enter. The password is read from KDE Wallet or a mode-600 file when needed and never logged.
+
+## Tests and tools
+
+```sh
+QT_QPA_PLATFORM=offscreen python3 -m unittest discover -s tests -t .
+python3 tools/trace_keys.py     # check every starter key's action against this system
+python3 tools/screenshots.py    # regenerate docs/images
+```
+
+The tests run without a keypad: `tests/test_device_queue.py` drives the image queue against a fake device.
+
+## Credits
+
+The keypad protocol notes in [hawkish/mx-keypad](https://github.com/hawkish/mx-keypad) and [asciimoo/maixy](https://github.com/asciimoo/maixy) made the device work much easier to get right.
