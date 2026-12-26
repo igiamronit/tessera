@@ -382,6 +382,11 @@ class Keypad:
         return ""
 
     # ---- images ---------------------------------------------------------
+    def pending_images(self) -> int:
+        """Snapshot for animation pacing only. Never wait for a transaction."""
+        with self._img_lock:
+            return len(self._img_queue) + int(self._inflight is not None)
+
     def set_image(self, index: int, jpeg: bytes, force: bool = False) -> None:
         """Queue a key image; the newest image per key wins.
 

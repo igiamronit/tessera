@@ -17,6 +17,8 @@ Notes for reading or changing the code.
 | `vscode.py` + `data/vscode-extension/` | The VS Code helper and the socket Tessera uses to reach it |
 | `password.py`, `secret.py` | Where the Password key may type, and where the password is stored |
 | `lockscreen.py` | Lock-screen picture and the unlock sequence |
+| `horizon.py` | Event Horizon lock feedback and the shared renderer for the clickable preview |
+| `study.py` | Midnight Study gaze, writing and goodbye poses using the two included pixel art images |
 | `ctl.py` | `tessera ctl` |
 | `gui/` | The window |
 
@@ -28,6 +30,8 @@ The MX Keypad (USB `046d:c354`) is one HID device with two channels:
 - **A vendor channel** (reports `0x13` in, `0x14` out): key events list the keys held right now; key images go out as baseline JPEGs of at most about 4 KB, placed on the 480×480 panel. The device acknowledges each image, or refuses it when it arrives too soon after another command.
 
 `device.py` keeps one queue of pictures to send, at most one per key, oldest first, so every key gets its turn. It retries refused images, waits briefly after HID++ commands, and drops a picture when a newer one for the same key is waiting. `tools/probe.py` is the read-only probe that maps the device's features.
+
+Event Horizon samples elapsed time on a single-shot Qt timer at up to about 30 fps. It paints one 480 × 480 scene and compares the visible tiles before encoding changes. If more than two images are pending it skips the sample. The timer sleeps while the disk holds its charge, then wakes for the timeout fade. During a successful unlock only the display transition continues after the OS unlock signal. A final normal refresh supersedes pending frames using the same per-key queue.
 
 ## Following windows
 
@@ -54,6 +58,8 @@ It checks again right before typing and before Enter. The password is read from 
 QT_QPA_PLATFORM=offscreen python3 -m unittest discover -s tests -t .
 python3 tools/trace_keys.py     # check every starter key's action against this system
 python3 tools/screenshots.py    # regenerate docs/images
+python3 tools/preview_horizon.py study study.mp4  # Midnight Study demo
+python3 tools/preview_horizon.py wallpaper.png preview.mp4  # offline demo and JPEG timings, needs ffmpeg
 ```
 
 The tests run without a keypad: `tests/test_device_queue.py` drives the image queue against a fake device.

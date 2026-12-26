@@ -155,11 +155,27 @@ Set these up in **Settings → Lock screen & password**.
 
 **Unlock sequence.** Record a secret sequence of 4 to 12 key presses. On the lock screen, the right sequence unlocks the computer without typing your password: Tessera asks the session manager to unlock, the same as `loginctl unlock-session`. If that doesn't work and a password is saved, Tessera types it instead.
 
-- Each press flashes the keys; a wrong sequence flashes red.
+- With **Classic** feedback, each press flashes the keys and a wrong sequence flashes red.
 - After 5 wrong tries the keypad ignores presses for 30 seconds, then 60, and so on.
 - The sequence is stored only as a salted hash.
 
 Anyone who knows the sequence can unlock the computer while the keypad is plugged in, so pick one that's hard to guess. You can also choose an Unlock key that types the saved password, or turn this off.
+
+### Midnight Study
+
+In **Lock screen**, choose **Show a picture across the keys**, **Secret key sequence**, then **Animation → Midnight Study**. This style includes its own pixel artwork. Switching back to Classic or Event Horizon restores the previous picture.
+
+The student writes and blinks between presses. His eyes follow the key you press, then return to his notebook. The middle key makes him look straight at you. Once the desktop reports an unlock, he smiles and waves for about 1.65 seconds, including when you type your password on the laptop. You can use the normal keys immediately. Pressing one ends the wave early.
+
+Use **Preview…** to click the nine keys or play a simulated unlock without entering a real sequence.
+
+### Event Horizon
+
+Open **Lock screen → Animation** and choose **Event Horizon**. It works with a picture and a secret key sequence. For the best alignment, put the black hole near pixel (240, 223) in a 480 × 480 picture, with a radius of about 41 pixels. Tessera keeps your existing picture. Choose **Classic** to return to the default flashes.
+
+Click **Preview…** to try the keys on screen. **Play success** and **Play failure** use simulated presses. They never check your sequence, send anything to the device or change the computer's lock state.
+
+Each press sends light toward the middle key. The glow builds with the number of presses and fades after five seconds of inactivity. A completed attempt produces a gold and blue wave on success or a crimson wave on failure. The unlock request goes out immediately, and the normal layout appears only once the computer unlocks.
 
 ## Command line and scripting
 

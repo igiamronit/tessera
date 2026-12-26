@@ -13,11 +13,13 @@ import time
 from collections import OrderedDict
 
 from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QImage
 
 from . import device as D
+from . import horizon as H
 from . import live as L
 from . import lockscreen as LS
-from . import render, system
+from . import render, study, system
 from .render import to_jpeg
 from . import password as P
 from . import vscode as V
@@ -121,8 +123,16 @@ class Engine(QObject):
         self.lock_fx: dict = {}            # key index (or "all") -> (effect, until)
         self.lock_dimmed = False
         self.last_lock_press = 0.0
-        self._lock_art: tuple | None = None   # (source key, [tile QImage])
+        self._lock_art: tuple | None = None   # (source key, panel, tiles)
         self._lock_jpegs: dict = {}
+        self._lock_scene: H.EventHorizon | study.Study | None = None
+        self._lock_scene_timer = QTimer(self)
+        self._lock_scene_timer.setSingleShot(True)
+        self._lock_scene_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._lock_scene_timer.timeout.connect(self._scene_frame)
+        self._frame_tiles = []
+        self._frame_jpegs = {}
+        self._reveal = None
         self.capture = None                 # callable(index) while recording a sequence
         self.own_window_active = False      # Tessera's own window is focused
         self._pw_busy = False               # a password delivery is queued or running
@@ -248,6 +258,7 @@ class Engine(QObject):
         self.viewChanged.emit()
 
     def set_config(self, cfg: dict) -> None:
+        self._stop_scene()
         old = self.current_profile_id()
         self.cfg = cfg
         if self.pinned_profile and self.pinned_profile not in {p["id"] for p in cfg["profiles"]}:
@@ -316,13 +327,17 @@ class Engine(QObject):
         self.facesChanged.emit(faces)
         self._push()
 
-    def _jpeg(self, face: dict) -> bytes:
+    def _jpeg_key(self, face: dict) -> str:
         k = json.dumps(face, sort_keys=True, default=str)
         if face.get("image"):
             try:   # a picture rewritten at the same path must show its new content
                 k += str(os.stat(os.path.expanduser(str(face["image"]))).st_mtime_ns)
             except OSError:
                 k += "missing"
+        return k
+
+    def _jpeg(self, face: dict) -> bytes:
+        k = self._jpeg_key(face)
         j = self._jpeg_cache.get(k)
         if j is None:
             try:
@@ -340,17 +355,18 @@ class Engine(QObject):
     def _push(self, force: bool = False) -> None:
         if not self.dev:
             return
-        if self.locked and not self.screen_off:
-            for i in range(D.KEY_COUNT):
-                self.dev.set_image(i, self._lock_jpeg(i), force=force)
-            return
         for i in range(len(self.faces)):
             self._push_one(i, force)
 
     def _push_one(self, i: int, force: bool = False) -> None:
         if not self.dev:
             return
-        if self.locked and not self.screen_off:
+        if self._lock_scene and not self.screen_off:
+            # Live widgets and the periodic repair pass mustn't overwrite the
+            # animation, including after logind has already unlocked the session.
+            if force:
+                self.dev.set_image(i, self._frame_jpegs[i], force=True)
+        elif self.locked and not self.screen_off:
             self.dev.set_image(i, self._lock_jpeg(i), force=force)
         else:
             self.dev.set_image(i, self._jpeg(BLACK if self.screen_off else self.faces[i]), force=force)
@@ -380,7 +396,18 @@ class Engine(QObject):
     def lock_view(self) -> str:
         return "black" if self.cfg["settings"].get("lock_view", "wallpaper") == "black" else "wallpaper"
 
+    def _study_enabled(self):
+        settings = self.cfg["settings"]
+        return (settings.get("lock_animation") == "study" and self.lock_view() == "wallpaper"
+                and settings.get("unlock_mode", "sequence") == "sequence")
+
     def lock_tiles(self) -> list:
+        if self._study_enabled():
+            if not self._lock_art or self._lock_art[0] != "study":
+                panel = study.wallpaper()
+                self._lock_art = ("study", panel, LS.tiles(panel))
+                self._lock_jpegs.clear()
+            return self._lock_art[2]
         path = self.cfg["settings"].get("lock_wallpaper", "") or ""
         try:
             mtime = os.stat(os.path.expanduser(path)).st_mtime if path else 0
@@ -388,9 +415,10 @@ class Engine(QObject):
             mtime = -1
         key = (path, mtime)
         if not self._lock_art or self._lock_art[0] != key:
-            self._lock_art = (key, LS.tiles(LS.load_wallpaper(path)))
+            panel = LS.load_wallpaper(path)
+            self._lock_art = (key, panel, LS.tiles(panel))
             self._lock_jpegs = {}
-        return self._lock_art[1]
+        return self._lock_art[2]
 
     def _lock_effect(self, i: int) -> str:
         now = time.monotonic()
@@ -437,19 +465,108 @@ class Engine(QObject):
                 self.password_key()
             return
         if mode != "sequence":
+            if self.dev and self._study_enabled() and not self.screen_off:
+                self._launch_scene(i, 0, "progress")
             return
-        res = self.lock_seq.press(i, self.cfg["settings"].get("unlock_sequence"))
-        if res == "progress":
+        secret = self.cfg["settings"].get("unlock_sequence")
+        animated = (self.dev is not None and not self.screen_off and self.lock_view() == "wallpaper"
+                    and self.cfg["settings"].get("lock_animation") in ("horizon", "study"))
+        ignoring = animated and self.lock_seq.lockout_left() > 0
+        res = self.lock_seq.press(i, secret)
+        if res == "lockout":
+            if ignoring:
+                return
+            left = self.lock_seq.lockout_left()
+            log.warning("lock screen: too many wrong sequences, ignoring presses for %.0f s", left)
+            if animated:
+                self.lock_fx["all"] = ("lockout", time.monotonic() + left)
+            else:
+                self._lock_flash("all", "lockout", left)
+        if animated:
+            if res == "ok":
+                self.unlock()  # submit authentication before doing any visual work
+            if self.locked:
+                count = len(self.lock_seq.buf) if res == "progress" else int(secret["len"])
+                self._launch_scene(i, count, res)
+        elif res == "progress":
             self._lock_flash(i, "press", 0.25)
         elif res == "ok":
             self._lock_flash("all", "ok", 1.0)
             self.unlock()
         elif res == "wrong":
             self._lock_flash("all", "wrong", 0.8)
-        elif res == "lockout":
-            left = self.lock_seq.lockout_left()
-            log.warning("lock screen: too many wrong sequences, ignoring presses for %.0f s", left)
-            self._lock_flash("all", "lockout", left)
+
+    def _launch_scene(self, index, count, result):
+        try:
+            if self._lock_scene is None:
+                self._frame_tiles = self.lock_tiles()
+                self._frame_jpegs = {j: self._lock_jpeg(j) for j in range(D.KEY_COUNT)}
+                factory = study.Study if self._study_enabled() else H.EventHorizon
+                self._lock_scene = factory(self._lock_art[1])
+            self._lock_scene.press(index, count, result, self._animation_time())
+            self._lock_scene_timer.start(0)
+        except Exception:
+            self._scene_failed()
+
+    @staticmethod
+    def _animation_time():
+        # Include suspend time so a stale burst won't replay on resume.
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+    def _stop_scene(self):
+        self._lock_scene_timer.stop()
+        self._lock_scene = None
+        self._frame_tiles = []
+        self._frame_jpegs.clear()
+        self._reveal = None
+
+    def _scene_failed(self):
+        log.warning("Lock animation unavailable")
+        self._stop_scene()
+        self._push()
+
+    def _scene_frame(self):
+        try:
+            self._sample_scene()
+        except Exception:
+            self._scene_failed()
+
+    def _sample_scene(self):
+        scene = self._lock_scene
+        if not scene or not self.dev:
+            self._stop_scene()
+            return
+        now = self._animation_time()
+        delay = scene.delay(now)
+        if delay is None or self.screen_off:
+            self._stop_scene()
+            self._push()  # supersede all queued frames with the current view
+            return
+        # Let slow writers catch up. Check the deadline first, so even an ACK
+        # timeout can't keep the animation alive. No image or ACK waits here.
+        if self.dev.pending_images() > 2:
+            self._lock_scene_timer.start(H.FRAME_MS // 2)
+            return
+        if not self.locked and self._reveal is None:
+            # Never start a cold icon search or load a custom picture mid-flight.
+            # Missing faces fade to their background until the final normal push.
+            self._reveal = H.panel_from_tiles(self._reveal_tile(f) for f in self.faces)
+        tiles = LS.tiles(scene.render(now, self._reveal))
+        for j, tile in enumerate(tiles):
+            if tile != self._frame_tiles[j]:
+                data = to_jpeg(tile)
+                if data != self._frame_jpegs[j]:
+                    self._frame_jpegs[j] = data
+                    self.dev.set_image(j, data)
+        self._frame_tiles = tiles
+        took = round(1000 * (self._animation_time()-now))
+        self._lock_scene_timer.start(max(1, delay-took))
+
+    def _reveal_tile(self, face):
+        data = self._jpeg_cache.get(self._jpeg_key(face))
+        if data:
+            return QImage.fromData(data)
+        return render.render_face({"bg": face.get("bg") or "#000000"})
 
     def unlock(self) -> None:
         """Unlock the session (logind); type the saved password if that didn't work."""
@@ -485,6 +602,12 @@ class Engine(QObject):
                 self.blink_until[uid] = now + 12
                 self.notice.emit("Timer finished", t.get("label") or "Time is up")
         self.blink_until = {u: t for u, t in self.blink_until.items() if t > now}
+        if self._lock_scene and self._lock_scene.delay(self._animation_time()) is None:
+            self._scene_frame()  # a suspended machine may have slept through a single-shot timer
+        if (self.locked and self.dev and not self._lock_scene and self._tick_n % 9 == 0
+                and not self.screen_off and not self.lock_dimmed and self._study_enabled()
+                and now - self.last_lock_press > 2 and not self.lock_seq.lockout_left()):
+            self._launch_scene(4, 0, "idle")
         if self._tick_n % 2 == 0 and self.dev:
             # safety net: re-send one key a second, so a key that missed an image
             # (or a panel that reset itself) is fixed within ~9 s
@@ -512,6 +635,9 @@ class Engine(QObject):
         if (self.locked and not self.lock_dimmed and not self.screen_off
                 and time.monotonic() - self.last_lock_press > LOCK_DIM_AFTER):
             self.lock_dimmed = True
+            if self._lock_scene:
+                self._stop_scene()
+                self._push()
             self.lock_seq.reset()
             self._apply_brightness(LOCK_DIM_BRIGHTNESS)
         mins = float(self.cfg["settings"].get("idle_dim_minutes", 0) or 0)
@@ -530,6 +656,13 @@ class Engine(QObject):
         locked = bool(locked)
         if locked == self.locked:
             return
+        if not locked and self.dev and not self.screen_off and self._study_enabled():
+            # The wave starts on the OS signal, even for a password entered on
+            # the laptop. Never predict success while authentication is pending.
+            self._launch_scene(4, 0, "bye")
+        finishing = not locked and self._lock_scene and self._lock_scene.result in ("ok", "bye")
+        if not finishing:
+            self._stop_scene()
         self.locked = locked
         self.lock_seq.reset()
         self.lock_fx = {}
@@ -544,6 +677,8 @@ class Engine(QObject):
         if locked:
             self._apply_brightness(self._target_brightness())
             self._push(force=True)
+        elif finishing:
+            self._apply_brightness(self._target_brightness())
         else:
             # images first, then light: the lock picture shouldn't flash bright
             self._push(force=True)
@@ -575,6 +710,9 @@ class Engine(QObject):
             for i in sorted(pressed):
                 self._lock_press(i)
             return
+        if self._lock_scene and pressed:
+            self._stop_scene()
+            self._push()
         if self.capture is not None:
             # recording a sequence in Settings: report presses, run nothing
             for i in sorted(released):
@@ -759,6 +897,9 @@ class Engine(QObject):
         self.page_held = new
         if self.locked:
             return
+        if self._lock_scene and new - old:
+            self._stop_scene()
+            self._push()
         if new != old:
             self.activity()
         for s in sorted(new - old):
@@ -912,6 +1053,7 @@ class Engine(QObject):
     def _brightness_action(self, a: dict) -> None:
         op = a.get("op", "up")
         if op == "toggle":
+            self._stop_scene()
             self.screen_off = not self.screen_off
             self._apply_brightness(self._target_brightness())
             self._push()
@@ -1029,6 +1171,7 @@ class Engine(QObject):
     def _on_lost(self, why: str) -> None:
         if self.dev is None:
             return
+        self._stop_scene()
         dev, self.dev = self.dev, None
         if dev:
             dev.close()
@@ -1039,6 +1182,7 @@ class Engine(QObject):
         self._set_dev_state("absent", why)
 
     def shutdown(self) -> None:
+        self._stop_scene()
         self._tick.stop()
         self._poll.stop()
         if self.dev:

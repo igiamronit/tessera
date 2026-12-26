@@ -45,6 +45,7 @@ DEFAULT_SETTINGS = {
     # Keypad lock screen
     "lock_view": "wallpaper",  # wallpaper | black
     "lock_wallpaper": "",      # picture file; "" = the built-in one
+    "lock_animation": "classic",  # classic | horizon | study
     "lock_brightness": 40,
     "unlock_mode": "sequence",  # sequence | key (types the saved password) | off
     "unlock_sequence": {},     # {"salt", "hash", "len"}: a PBKDF2 hash, never the sequence itself

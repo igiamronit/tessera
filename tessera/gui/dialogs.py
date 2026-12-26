@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QF
 import subprocess
 
 from .. import lockscreen as LS
-from .. import paths
+from .. import paths, study
 from .. import secret as SEC
 from ..uinput import char_to_key
 from .action_editor import ActionEditor
@@ -123,12 +123,22 @@ class SettingsDialog(QDialog):
         builtin = QPushButton("Built-in")
         builtin.clicked.connect(lambda: self._set_wallpaper(""))
         left.addRow("Picture", self.wall_lab)
-        left.addRow("", _row(pick, builtin))
+        self.picture_choices = _row(pick, builtin)
+        left.addRow("", self.picture_choices)
         self.lock_b = QSpinBox()
         self.lock_b.setRange(5, 100)
         self.lock_b.setSuffix(" %")
         self.lock_b.setValue(int(self.s.get("lock_brightness", 40)))
         left.addRow("Brightness", self.lock_b)
+        self.lock_animation = QComboBox()
+        self.lock_animation.addItem("Classic", "classic")
+        self.lock_animation.addItem("Event Horizon", "horizon")
+        self.lock_animation.addItem("Midnight Study", "study")
+        style = self.s.get("lock_animation", "classic")
+        self.lock_animation.setCurrentIndex(max(0, self.lock_animation.findData(style)))
+        self.preview_button = QPushButton("Preview…")
+        self.preview_button.clicked.connect(self._preview_animation)
+        left.addRow("Animation", _row(self.lock_animation, self.preview_button))
         top.addLayout(left, 1)
         self.wall_preview = QLabel()
         self.wall_preview.setFixedSize(180, 180)
@@ -160,7 +170,8 @@ class SettingsDialog(QDialog):
                       "(then 60 s, 120 s…). Anyone who knows the sequence can unlock this computer while the "
                       "keypad is plugged in, so pick one that's hard to guess."))
         self.unlock_mode.currentIndexChanged.connect(self._lock_mode_changed)
-        self._set_wallpaper(self.wall_path)
+        self.lock_view.currentIndexChanged.connect(self._lock_mode_changed)
+        self.lock_animation.currentIndexChanged.connect(self._lock_mode_changed)
         self._update_seq_status()
         self._lock_mode_changed()
         return g
@@ -172,6 +183,15 @@ class SettingsDialog(QDialog):
         for w in (self.unlock_slot, self.slot_label):
             w.setVisible(mode == "key")
 
+        enabled = mode == "sequence" and self.lock_view.currentData() == "wallpaper"
+        self.lock_animation.setEnabled(enabled)
+        self.preview_button.setEnabled(enabled and self.lock_animation.currentData() != "classic")
+        self._set_wallpaper(self.wall_path)
+
+    def _preview_animation(self):
+        from .horizon_preview import HorizonPreview
+        HorizonPreview(self.wall_path, self, self.lock_animation.currentData()).exec()
+
     def _pick_wallpaper(self):
         start = os.path.dirname(self.wall_path) if self.wall_path else os.path.expanduser("~/Pictures")
         p, _ = QFileDialog.getOpenFileName(self, "Lock screen picture", start,
@@ -181,9 +201,13 @@ class SettingsDialog(QDialog):
 
     def _set_wallpaper(self, path: str):
         self.wall_path = path
-        self.wall_lab.setText(os.path.basename(path) if path else "Built-in (aurora)")
-        self.wall_lab.setToolTip(path)
-        self.wall_preview.setPixmap(QPixmap.fromImage(LS.preview(LS.load_wallpaper(path), 180)))
+        studying = self.lock_animation.isEnabled() and self.lock_animation.currentData() == "study"
+        self.picture_choices.setEnabled(not studying)
+        name = os.path.basename(path) if path else "Built-in (aurora)"
+        self.wall_lab.setText("Midnight Study (included)" if studying else name)
+        self.wall_lab.setToolTip(study.WALLPAPER if studying else path)
+        panel = study.wallpaper() if studying else LS.load_wallpaper(path)
+        self.wall_preview.setPixmap(QPixmap.fromImage(LS.preview(panel, 180)))
 
     def _update_seq_status(self):
         seq = self.s.get("unlock_sequence") or {}
@@ -302,7 +326,7 @@ class SettingsDialog(QDialog):
         self.s.update({
             "unlock_mode": self.unlock_mode.currentData(), "unlock_slot": self.unlock_slot.value() - 1,
             "lock_view": self.lock_view.currentData(), "lock_wallpaper": self.wall_path,
-            "lock_brightness": self.lock_b.value(),
+            "lock_brightness": self.lock_b.value(), "lock_animation": self.lock_animation.currentData(),
         })
         self.s.update({
             "brightness": self.bright.value(), "idle_dim_minutes": self.idle.value(),
