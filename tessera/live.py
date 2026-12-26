@@ -130,7 +130,7 @@ class LiveSources:
                 log.debug("now playing failed: %s", e)
             if not system.is_music(self.values.get("nowplaying")):
                 # the media controls may follow a paused video while music plays in another tab
-                self._slow("browser_audio", system.browser_audio_playing)
+                self._slow("browser_audio", lambda: system.browser_audio_playing(listen=False))
             else:
                 self.values["browser_audio"] = False
         now = time.monotonic()

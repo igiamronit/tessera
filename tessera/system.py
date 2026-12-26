@@ -546,10 +546,12 @@ def _stream_peak(index: int, seconds: float = 0.35) -> int | None:
     return max(abs(x) for x in samples)
 
 
-def browser_audio_playing() -> bool:
+def browser_audio_playing(listen: bool = True) -> bool:
     """Is a web browser making sound right now? Its media controls may be following a
     different, paused tab. A paused page keeps its audio stream open for a while (sending
-    silence), so the stream's level is checked, not just that it exists."""
+    silence), so with `listen` the stream's level is checked, not just that it is open.
+    Listening opens a recording stream, which the desktop shows as "microphone in use":
+    only do it when a key is pressed, never in a background poll."""
     try:
         out = subprocess.run(["pactl", "-f", "json", "list", "sink-inputs"], capture_output=True,
                              text=True, timeout=2).stdout
@@ -565,8 +567,8 @@ def browser_audio_playing() -> bool:
             open_streams.append(st.get("index"))
     if not open_streams:
         return False
-    if not shutil.which("parec"):
-        return True                       # can't listen: an open stream will have to do
+    if not listen or not shutil.which("parec"):
+        return True                       # not listening: an open stream will have to do
     now = _now()
     for idx in open_streams:
         peak = _stream_peak(idx)

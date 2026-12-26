@@ -266,6 +266,10 @@ class NowPlayingTest(unittest.TestCase):
             with mock.patch.object(S, "_stream_peak", return_value=0):
                 S._last_sound["t"] = 0
                 self.assertFalse(S.browser_audio_playing())     # stream open, but silent: paused
+            # the background poll never records (the desktop would show the mic in use)
+            with mock.patch.object(S, "_stream_peak") as peak:
+                self.assertTrue(S.browser_audio_playing(listen=False))
+                peak.assert_not_called()
 
     def test_music_in_another_tab_still_shows_as_playing(self):
         # media controls stuck on a paused video, but the browser is sending sound
@@ -283,8 +287,8 @@ class NowPlayingTest(unittest.TestCase):
 
     def test_play_or_open(self):
         """Music on the media controls: play / pause it. Anything else (a YouTube video in
-        another tab, nothing): go to YT Music, raising its window rather than opening a
-        second tab."""
+        another tab, nothing): go to YT Music and stay there, raising its window rather
+        than opening a second tab."""
         from unittest import mock
         runner = A.ActionRunner()
         a = {"type": "media", "op": "play_or_open", "url": "https://music.youtube.com"}
@@ -295,7 +299,8 @@ class NowPlayingTest(unittest.TestCase):
         for np, window_open, want in cases:
             with mock.patch.object(S, "now_playing", return_value=np), \
                     mock.patch.object(S, "run_media") as media, \
-                    mock.patch.object(runner, "_press_in_window", return_value=window_open) as raised, \
+                    mock.patch.object(runner, "_go_to_window", return_value=window_open) as raised, \
+                    mock.patch.object(runner, "_press_in_window") as visited, \
                     mock.patch.object(S, "focus_app") as focus, \
                     mock.patch.object(A, "handler_app", return_value={"id": "brave_brave.desktop",
                                                                       "exec": "/snap/bin/brave %U"}), \
@@ -311,6 +316,50 @@ class NowPlayingTest(unittest.TestCase):
                     self.assertIn("brave_brave", focus.call_args.args[0])
                 if got == "raise":
                     raised.assert_called_once_with("YouTube Music", "Space")
+                visited.assert_not_called()      # nothing playing: never bounce back
+        runner.stop()
+
+    def test_audible_music_is_paused_in_place(self):
+        """Music plays in the YT Music window but the media controls follow a paused
+        video: press its play / pause key there and come back, without staying."""
+        from unittest import mock
+        runner = A.ActionRunner()
+        a = {"type": "media", "op": "play_or_open", "url": "https://music.youtube.com"}
+        with mock.patch.object(S, "now_playing", return_value=self.VIDEO), \
+                mock.patch.object(S, "browser_audio_playing", return_value=True), \
+                mock.patch.object(runner, "_press_in_window", return_value=True) as visited, \
+                mock.patch.object(runner, "_go_to_window") as went, \
+                mock.patch.object(A, "open_target") as opened:
+            runner._execute(a, {})
+            visited.assert_called_once_with("YouTube Music", "Space")
+            went.assert_not_called()
+            opened.assert_not_called()
+        runner.stop()
+
+    def test_go_to_window_stays_or_plays(self):
+        from unittest import mock
+        runner = A.ActionRunner()
+        runner.keyboard = mock.Mock()
+        old = dict(S.ACTIVE)
+        try:
+            S.ACTIVE.update(ref="vscode-id", caption="main.py - Visual Studio Code")
+            with mock.patch.object(S, "raise_window_titled", return_value=True) as up, \
+                    mock.patch.object(S, "activate_window_ref") as back:
+                self.assertTrue(runner._go_to_window("YouTube Music", "Space"))
+                up.assert_called_once_with("YouTube Music")
+                back.assert_not_called()                 # stays in YT Music
+                runner.keyboard.shortcut.assert_not_called()
+            S.ACTIVE.update(ref="brave-id", caption="YouTube Music - Brave")
+            with mock.patch.object(S, "raise_window_titled") as up:
+                self.assertTrue(runner._go_to_window("YouTube Music", "Space"))
+                up.assert_not_called()
+                runner.keyboard.shortcut.assert_called_once_with("Space")   # already there: play
+            S.ACTIVE.update(ref="vscode-id", caption="main.py - Visual Studio Code")
+            with mock.patch.object(S, "raise_window_titled", return_value=False):
+                self.assertFalse(runner._go_to_window("YouTube Music", "Space"))
+        finally:
+            S.ACTIVE.clear()
+            S.ACTIVE.update(old)
         runner.stop()
 
     def test_no_second_player_when_music_plays_in_a_background_tab(self):

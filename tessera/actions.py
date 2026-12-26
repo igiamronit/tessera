@@ -406,6 +406,14 @@ class ActionRunner(QObject):
         finally:
             system.hold_view(0.4)                 # then follow windows again
 
+    def _go_to_window(self, title: str, keys: str) -> bool:
+        """Bring the window whose title contains `title` to the front and leave you there.
+        Already in it: press `keys` instead (e.g. play). False if there is no such window."""
+        if title.lower() in system.ACTIVE["caption"].lower():
+            self.keyboard.shortcut(keys)
+            return True
+        return system.raise_window_titled(title)
+
     def _tap(self, key: str) -> None:
         self.keyboard.press_key(key, True)
         self.keyboard.press_key(key, False)
@@ -468,13 +476,19 @@ class ActionRunner(QObject):
                     system.run_media("play_pause")
             else:
                 # The browser's media controls follow whichever tab played last (often a
-                # paused video), so press the site's own play / pause key in its window,
-                # then go back to where you were. No such window: open the site.
+                # paused video). If music is audibly playing, it's in the site's window:
+                # press its own play / pause key there, then go back to where you were.
+                # Nothing playing: take you to the site's window and stay (pressing again
+                # there plays). No such window: open the site.
                 url = (a.get("url") or "https://music.youtube.com").strip()
                 title = a.get("window_title") or ("YouTube Music" if "music.youtube." in url else "")
-                if title and self._press_in_window(title, a.get("toggle_keys") or "Space"):
+                keys = a.get("toggle_keys") or "Space"
+                audible = bool(title) and system.browser_audio_playing()
+                if title and audible and self._press_in_window(title, keys):
                     return
-                if title and system.browser_audio_playing() and time.monotonic() - self._hidden_warned > 10:
+                if title and not audible and self._go_to_window(title, keys):
+                    return
+                if audible and time.monotonic() - self._hidden_warned > 10:
                     # probably playing in a background tab: a new tab would be a second player
                     self._hidden_warned = time.monotonic()
                     system.notify(f"{title} is in a background tab",
