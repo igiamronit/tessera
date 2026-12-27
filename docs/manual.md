@@ -9,6 +9,7 @@
 - [Music keys](#music-keys)
 - [VS Code and Claude Code](#vs-code-and-claude-code)
 - [Lock screen and Password key](#lock-screen-and-password-key)
+- [Keypad apps](#keypad-apps): Whack-a-mole and DETOUR
 - [Command line and scripting](#command-line-and-scripting)
 - [Settings](#settings)
 - [Troubleshooting](#troubleshooting)
@@ -28,6 +29,7 @@ Optional:
 - `pactl` / `parec` (from PipeWire or PulseAudio utilities) shows whether browser music is playing.
 - `wpctl` (PipeWire) gives the volume and mic keys their live state.
 - VS Code's `code` command lets Tessera install its VS Code helper.
+- Pillow (`python3-pil`) lets DETOUR export animated GIFs.
 
 Then, from a clone of this repository:
 
@@ -35,7 +37,7 @@ Then, from a clone of this repository:
 ./install.sh
 ```
 
-`install.sh` runs as your user. It adds `~/.local/bin/tessera`, an app-menu entry, an icon, and an autostart entry so Tessera starts when you log in. Tessera runs from the cloned folder, so keep the folder where it is; after `git pull`, quit Tessera and start it again.
+`install.sh` runs as your user. It adds `~/.local/bin/tessera`, an app-menu entry, an icon, and an autostart entry so Tessera starts when you log in. Whack-a-mole and DETOUR get hidden entries (so the taskbar shows their icons); you open them from Tessera's **Apps** button. Tessera runs from the cloned folder, so keep the folder where it is; after `git pull`, quit Tessera and start it again.
 
 The first time Tessera opens, a banner asks to **Allow access**. Click it and enter your password once. That runs [`setup/grant-access.sh`](../setup/grant-access.sh), which adds a udev rule so the user sitting at the computer can use the keypad and create a virtual keyboard (`/dev/uinput`), which is how Tessera sends shortcuts and types text. You can also run it yourself: `sudo setup/grant-access.sh`.
 
@@ -177,6 +179,42 @@ Click **Preview…** to try the keys on screen. **Play success** and **Play fail
 
 Each press sends light toward the middle key. The glow builds with the number of presses and fades after five seconds of inactivity. A completed attempt produces a gold and blue wave on success or a crimson wave on failure. The unlock request goes out immediately, and the normal layout appears only once the computer unlocks.
 
+## Keypad apps
+
+Tessera comes with two apps that run on the keys themselves. Click **Apps** in the toolbar (or use **Keypad apps** in the tray menu) and pick one. It opens in its own window and borrows the keypad.
+
+![The Apps panel, opened from the toolbar](images/apps.png)
+
+While it's open:
+
+- Tessera shows a blue banner with a **Show** button that brings the app back to the front.
+- Close the app, or click **◀ Tessera** in it, and your layouts come back. Tessera also takes the keys back if an app crashes.
+- Locking the screen always gives the keys back to Tessera first, so the lock screen works as usual. The app picks the keypad up again after you unlock.
+- Clicking an app that is already open just brings its window forward.
+
+Both apps also work without a keypad: click the keys on screen instead.
+
+### Whack-a-mole
+
+- Press **Easy**, **Normal** or **Hard** on the keypad's middle row to start, or press ▶ to start the level that's selected.
+- Moles pop out of the nine keys. A mole is worth 10 points, and a golden mole with a crown is worth 30. Hitting a bomb takes 5 seconds off the 60-second clock.
+- Every 5 hits in a row raises your score multiplier, up to ×5. Missing, or letting a mole get away, resets it. A mole sticks its tongue out just before it escapes.
+- ◀ pauses (press it again to quit), ▶ resumes or plays again. The time left shows as a bar along the bottom of the keys.
+- The window shows the score, time and combo, plus a copy of the keypad you can click with the mouse. Number keys 1–9 (laid out like a number pad) or Q W E / A S D / Z X C also work.
+
+Best scores are kept in `~/.local/share/whackamole/best.json`.
+
+### DETOUR
+
+DOT, a small cat, lives on the keypad and wants to reach the crystal. It doesn't know the way at first, so it tries things, bumps into walls and slowly works out the best route. Tap a key to drop a wall on its favourite path and watch it find a detour.
+
+- **Tap** a key to put a wall there (or take it away). **Double-press** to cycle reward → hazard → floor. **Hold** to inspect a cell.
+- **◀ / ▶** switch what the keys show. Hold ◀ to change mode (Train, Edit, Teach, Inspect); hold ▶ to play or pause.
+- DOT's collar is amber while it tries something new and cyan when it follows what it has learned. It hops when it's happy, puffs up its tail when it bumps into a wall, and curls up to sleep when nothing is happening.
+- The window has guided experiments, challenges, side-by-side races and a timeline you can rewind.
+
+Everything about DETOUR is in its own manual: [DETOUR manual](detour/manual.md).
+
 ## Command line and scripting
 
 ```sh
@@ -208,8 +246,8 @@ tessera ctl show | reload | quit
 ## Uninstall
 
 ```sh
-./uninstall.sh                 # launcher, app-menu entry, autostart, VS Code helper
+./uninstall.sh                 # launcher, app-menu entries, autostart, VS Code helper
 sudo setup/remove-access.sh    # the keypad access rule
 ```
 
-Your settings stay in `~/.config/tessera` until you delete that folder.
+Your settings stay in `~/.config/tessera` until you delete that folder. Whack-a-mole's best scores are in `~/.local/share/whackamole`, and DETOUR keeps its sessions in `~/.local/share/detour` and settings in `~/.config/detour`.

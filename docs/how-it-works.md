@@ -20,7 +20,10 @@ Notes for reading or changing the code.
 | `horizon.py` | Event Horizon lock feedback and the shared renderer for the clickable preview |
 | `study.py` | Midnight Study gaze, writing and goodbye poses using the two included pixel art images |
 | `ctl.py` | `tessera ctl` |
+| `apps.py`, `gui/apps_panel.py` | The keypad apps: the list, starting them, the Apps panel and tray menu, their hidden desktop entries |
 | `gui/` | The window |
+| `../whackamole/` | The Whack-a-mole game: rules and screens (`game.py`), key art (`sprites.py`), borrowing the keypad (`keypad.py`), window (`app.py`) |
+| `../detour/` | DETOUR, the cat that learns its way across the keys. Its own notes are in [docs/detour](detour/architecture.md) |
 
 ## The keypad
 
@@ -32,6 +35,14 @@ The MX Keypad (USB `046d:c354`) is one HID device with two channels:
 `device.py` keeps one queue of pictures to send, at most one per key, oldest first, so every key gets its turn. It retries refused images, waits briefly after HID++ commands, and drops a picture when a newer one for the same key is waiting. `tools/probe.py` is the read-only probe that maps the device's features.
 
 Event Horizon samples elapsed time on a single-shot Qt timer at up to about 30 fps. It paints one 480 × 480 scene and compares the visible tiles before encoding changes. If more than two images are pending it skips the sample. The timer sleeps while the disk holds its charge, then wakes for the timeout fade. During a successful unlock only the display transition continues after the OS unlock signal. A final normal refresh supersedes pending frames using the same per-key queue.
+
+## Keypad apps and lending the keypad
+
+The **Apps** button and the tray's **Keypad apps** menu start each app as its own process, in a `systemd-run --user --scope` when available so it isn't tied to Tessera's process, with the repository on `PYTHONPATH`. Each app owns a D-Bus name (`org.tessera.WhackAMole`, `org.tessera.Detour`). Tessera uses it to tell whether the app is already open, and a second start just raises the first window. `install.sh` writes `NoDisplay` desktop entries only so the taskbar can match the windows to their icons.
+
+Only one program can drive the keypad at a time. An app (Whack-a-mole here; DETOUR works the same way) calls `Lend(name)` on Tessera's D-Bus service. Tessera closes the device, shows "in use by Whack-a-mole", and stops looking for the keypad. The game then opens the hidraw node itself, reusing `device.py`. `Reclaim()` gives the keypad back, and Tessera also watches the borrower's bus name, so a game that quits or crashes returns it automatically. Lending is refused while the screen is locked, and the game hands the keypad back when the screen locks.
+
+The keypad takes about 30 images a second, so the game sorts its updates. A mole rising, getting hit or exploding goes out at once. The timer bar and idle animation frames (eyes glancing, the bomb's fuse) go out one at a time, only when nothing else is waiting.
 
 ## Following windows
 
@@ -58,6 +69,8 @@ It checks again right before typing and before Enter. The password is read from 
 QT_QPA_PLATFORM=offscreen python3 -m unittest discover -s tests -t .
 python3 tools/trace_keys.py     # check every starter key's action against this system
 python3 tools/screenshots.py    # regenerate docs/images
+python3 tools/screenshots_apps.py  # the Whack-a-mole and DETOUR pictures (throwaway HOME, no keypad)
+python3 tools/detour_verify_experiments.py  # re-check the numbers DETOUR's experiment texts quote
 python3 tools/preview_horizon.py study study.mp4  # Midnight Study demo
 python3 tools/preview_horizon.py wallpaper.png preview.mp4  # offline demo and JPEG timings, needs ffmpeg
 ```
