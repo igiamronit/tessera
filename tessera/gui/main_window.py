@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QIn
                              QWidget)
 
 from .. import actions as A
+from .. import apps as KA
 from .. import config as C
 from .. import live as L
 from .. import paths
@@ -84,6 +85,14 @@ class MainWindow(QMainWindow):
         tb.addSeparator()
         tb.addAction(QIcon.fromTheme("configure"), "Settings", self.open_settings)
         tb.addAction(QIcon.fromTheme("object-locked"), "Lock screen", lambda: self.open_settings(tab=1))
+        self.apps_btn = QToolButton()
+        self.apps_btn.setText("Apps")
+        self.apps_btn.setIcon(QIcon.fromTheme("applications-games"))
+        self.apps_btn.setToolTip("Keypad apps: Whack-a-mole and DETOUR. They borrow the keys and give them back "
+                                 "when you close them.")
+        self.apps_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.apps_btn.clicked.connect(self.open_apps)
+        tb.addWidget(self.apps_btn)
         more = QToolButton()
         more.setText("More")
         more.setIcon(QIcon.fromTheme("application-menu"))
@@ -139,6 +148,26 @@ class MainWindow(QMainWindow):
         bl.addWidget(self.banner_btn)
         self.banner.hide()
         v.addWidget(self.banner)
+
+        # a keypad app has the keys
+        self.lent_banner = QFrame()
+        self.lent_banner.setObjectName("lentBanner")
+        self.lent_banner.setStyleSheet("#lentBanner{background:#24496b;} #lentBanner QLabel{color:white;}")
+        ll = QHBoxLayout(self.lent_banner)
+        ll.setContentsMargins(16, 8, 16, 8)
+        ll.setSpacing(12)
+        self.lent_icon = QLabel()
+        self.lent_icon.setFixedSize(32, 32)
+        ll.addWidget(self.lent_icon)
+        self.lent_text = QLabel()
+        self.lent_text.setWordWrap(True)
+        ll.addWidget(self.lent_text, 1)
+        self.lent_btn = QPushButton()
+        self.lent_btn.clicked.connect(lambda: self._lent_app and self.launch_app(self._lent_app.key))
+        ll.addWidget(self.lent_btn)
+        self._lent_app = None
+        self.lent_banner.hide()
+        v.addWidget(self.lent_banner)
 
         split = QSplitter(Qt.Orientation.Horizontal)
         # left: layouts
@@ -768,9 +797,11 @@ class MainWindow(QMainWindow):
             "absent": ("○ MX Keypad not plugged in", "#8a929d"),
             "no_permission": ("● MX Keypad found, needs permission", "#d99a1e"),
             "error": (f"● MX Keypad error: {detail}", "#d9534f"),
+            "lent": (f"● {detail or 'Another app'} has the keys", "#3b82c4"),
         }
         t, col = texts.get(state, (state, "#8a929d"))
         self.dev_label.setText(f"<span style='color:{col};font-weight:600'>{t}</span>")
+        self._show_lent(detail if state == "lent" else None)
         if state == "no_permission" or not uinput_ok:
             what = []
             if state == "no_permission":
@@ -782,6 +813,22 @@ class MainWindow(QMainWindow):
             self.banner.show()
         else:
             self.banner.hide()
+
+    def _show_lent(self, name):
+        app = KA.by_name(name) if name else None
+        self._lent_app = app
+        if not name:
+            self.lent_banner.hide()
+            return
+        from PyQt6.QtCore import QSize
+        if app is not None:
+            self.lent_icon.setPixmap(QIcon(app.icon_path).pixmap(QSize(32, 32), self.devicePixelRatioF()))
+        self.lent_icon.setVisible(app is not None)
+        self.lent_text.setText(f"<b>{name} is using your keypad.</b> Your layouts come back when you close it "
+                               "(or click ◀ Tessera in it). Locking the screen gives the keys back right away.")
+        self.lent_btn.setText(f"Show {name}")
+        self.lent_btn.setVisible(app is not None)
+        self.lent_banner.show()
 
     def install_vscode_helper(self):
         from .. import vscode as V
@@ -917,6 +964,25 @@ class MainWindow(QMainWindow):
                           "Protocol knowledge thanks to the open-source projects mx-keypad, maixy and OpenLogi.")
 
     on_quit = None  # set by the app
+
+    def open_apps(self):
+        from .apps_panel import AppsPanel
+        panel = AppsPanel(self.engine, self)
+        panel.launched.connect(self.launch_app)
+        panel.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        panel.popup_under(self.apps_btn)
+
+    def launch_app(self, key):
+        app = KA.BY_KEY[key]
+        if KA.launch(key):
+            busy = self.engine.dev_state == "lent" and self.engine.dev_detail == app.name
+            self.statusBar().showMessage(f"Showing {app.name}…" if busy or KA.is_open(app) else
+                                         f"Opening {app.name}… it takes the keys in a moment.", 6000)
+        else:
+            self._app_failed(app.name)
+
+    def _app_failed(self, name):
+        QMessageBox.warning(self, "Tessera", f"Couldn't start {name}. See the log (More → Troubleshooting).")
 
     def quit_requested(self):
         if self.on_quit:

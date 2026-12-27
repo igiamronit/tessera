@@ -662,6 +662,37 @@ class TesseraService(dbus.service.Object):
     def VSCodeState(self, focused, claude, sock_path):
         self.handler.on_vscode_state(bool(focused), bool(claude), str(sock_path))
 
+    @dbus.service.method(IFACE, in_signature="s", out_signature="s", sender_keyword="sender")
+    def Lend(self, name, sender=None):
+        """Lend the keypad to the calling app until it calls Reclaim or leaves the bus."""
+        out = self.handler.api_lend(str(sender), str(name))
+        if out == "ok":
+            self._watch_borrower(str(sender))
+        return out
+
+    @dbus.service.method(IFACE, out_signature="s", sender_keyword="sender")
+    def Reclaim(self, sender=None):
+        self._unwatch_borrower()
+        return self.handler.api_reclaim(str(sender))
+
+    def _watch_borrower(self, owner):
+        self._unwatch_borrower()
+
+        def changed(new_owner):
+            if not new_owner:      # the borrower quit or crashed: take the keypad back
+                self._unwatch_borrower()
+                self.handler.api_reclaim(owner)
+        self._borrower_watch = session_bus().watch_name_owner(owner, changed)
+
+    def _unwatch_borrower(self):
+        w = getattr(self, "_borrower_watch", None)
+        self._borrower_watch = None
+        if w is not None:
+            try:
+                w.cancel()
+            except Exception:  # noqa: BLE001
+                pass
+
     @dbus.service.method(IFACE)
     def Show(self):
         self.handler.show_window()

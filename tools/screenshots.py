@@ -44,6 +44,7 @@ def breeze_dark() -> QPalette:
 
 app.setPalette(breeze_dark())
 
+from tessera import apps as KA  # noqa: E402
 from tessera import config as C  # noqa: E402
 from tessera import render as R  # noqa: E402
 from tessera import vscode as V  # noqa: E402
@@ -122,14 +123,49 @@ def window(e: Engine) -> None:
     win.close()
 
 
+def apps(e: Engine) -> None:
+    """The window with the Apps panel open under its button (the popup is a separate window, so paint it on)."""
+    from PyQt6.QtCore import QPoint
+    from tessera.gui.apps_panel import AppsPanel
+    e.api_set_profile("home")
+    win = MainWindow(e)
+    win.resize(1280, 800)
+    win.show()
+    win._on_device("connected", "")
+    for _ in range(5):
+        app.processEvents()
+    shot = win.grab().toImage()
+    panel = AppsPanel(e, win)
+    panel.adjustSize()
+    for _ in range(5):
+        app.processEvents()
+    pimg = panel.grab().toImage()
+    btn = win.apps_btn
+    at = btn.mapTo(win, QPoint(0, btn.height() + 4))
+    x = min(at.x(), shot.width() - pimg.width() - 16)
+    p = QPainter(shot)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    for k in range(14, 0, -2):                       # soft shadow
+        p.setBrush(QColor(0, 0, 0, 14))
+        p.drawRoundedRect(QRectF(x - k / 2, at.y() + 4 - k / 2, pimg.width() + k, pimg.height() + k), 10 + k, 10 + k)
+    p.drawImage(x, at.y(), pimg)
+    p.end()
+    shot.save(os.path.join(OUT, "apps.png"))
+    panel.close()
+    win.close()
+
+
 def main() -> None:
     os.makedirs(OUT, exist_ok=True)
     with mock.patch.object(C, "save", lambda cfg: None), \
-            mock.patch.object(V, "socket_dirs", return_value=[]):
+            mock.patch.object(V, "socket_dirs", return_value=[]), \
+            mock.patch.object(KA, "is_open", return_value=False):
         e = engine()
         try:
             layouts(e)
             window(e)
+            apps(e)
         finally:
             e.shutdown()
     print("wrote", ", ".join(sorted(os.listdir(OUT))))

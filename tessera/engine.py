@@ -147,6 +147,7 @@ class Engine(QObject):
 
         self.dev: D.Keypad | None = None
         self.dev_state, self.dev_detail = "absent", ""
+        self.lent_to: str | None = None     # D-Bus name of an app borrowing the keypad (a game)
         self.use_device = use_device
         # Queued: device callbacks may fire on the main thread while the device
         # holds its write lock; handling them later avoids re-entering the driver.
@@ -1119,7 +1120,7 @@ class Engine(QObject):
             self.deviceChanged.emit(state, detail)
 
     def _poll_device(self) -> None:
-        if self.dev is not None:
+        if self.dev is not None or self.lent_to:
             return
         path = D.find_hidraw()
         if not path:
@@ -1180,6 +1181,41 @@ class Engine(QObject):
         self._update_held()
         self._update_page_held()
         self._set_dev_state("absent", why)
+
+    def api_lend(self, owner: str, name: str = "") -> str:
+        """Hand the keypad to another app (Whack-a-mole) until it calls Reclaim or quits.
+
+        Refused at the lock screen: the keys are how you unlock it."""
+        if self.locked:
+            return "locked"
+        if self.lent_to and self.lent_to != owner:
+            return "busy"
+        self.lent_to = owner
+        self._stop_scene()
+        self._cancel_pending()
+        for st in self.press.values():
+            st["consumed"] = True
+            self._stop_press_timers(st)
+        if self.dev:
+            dev, self.dev = self.dev, None
+            dev.close()          # also gives the page buttons back to the keypad
+        self.device_held = frozenset()
+        self.dev_page_held = frozenset()
+        self._update_held()
+        self._update_page_held()
+        self._set_dev_state("lent", name or owner)
+        log.info("keypad lent to %s (%s)", name or "an app", owner)
+        return "ok"
+
+    def api_reclaim(self, owner: str = "") -> str:
+        if not self.lent_to or (owner and owner != self.lent_to):
+            return "ok"
+        log.info("keypad back from %s", self.lent_to)
+        self.lent_to = None
+        self._set_dev_state("absent")
+        # give the borrower a moment to close its handle
+        QTimer.singleShot(250, self._poll_device)
+        return "ok"
 
     def shutdown(self) -> None:
         self._stop_scene()
@@ -1253,7 +1289,7 @@ class Engine(QObject):
         return "ok"
 
     def api_status(self) -> dict:
-        return {"device": self.dev_state, "firmware": self.dev.firmware if self.dev else "",
+        return {"device": self.dev_state, "lent_to": self.lent_to or "", "firmware": self.dev.firmware if self.dev else "",
                 "profile": self.profile()["name"], "pinned": bool(self.pinned_profile),
                 "page": self.view_name(), "window": self.window[0], "brightness": self.brightness,
                 "vscode_claude_chat": self.vscode_claude, "vscode_helper": V.BRIDGE.known()}

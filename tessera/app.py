@@ -93,6 +93,9 @@ def main(argv=None) -> int:
         tray.setToolTip("Tessera · MX Keypad")
         menu = QMenu()
         menu.addAction(QIcon.fromTheme("configure"), "Open Tessera", lambda: show_window())
+        from . import apps as KA
+        KA.menu_into(menu.addMenu(QIcon.fromTheme("applications-games"), "Keypad apps"), engine,
+                     on_fail=lambda name: tray.showMessage("Tessera", f"Couldn't start {name}."))
         prof_menu = menu.addMenu(QIcon.fromTheme("view-list-icons"), "Profile")
         bright_menu = menu.addMenu(QIcon.fromTheme("brightness-high"), "Brightness")
         for pct in (10, 25, 50, 75, 100):
@@ -124,6 +127,7 @@ def main(argv=None) -> int:
 
         def update_tip(*_):
             st = {"connected": "connected", "absent": "not plugged in", "no_permission": "needs permission",
+                  "lent": f"in use by {engine.dev_detail}",
                   "error": "error"}.get(engine.dev_state, engine.dev_state)
             tray.setToolTip(f"Tessera · MX Keypad {st}\nProfile: {engine.profile()['name']} › {engine.view_name()}")
         engine.deviceChanged.connect(update_tip)

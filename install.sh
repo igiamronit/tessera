@@ -32,7 +32,12 @@ print("Installed:")
 for p in (paths.LAUNCHER, paths.DESKTOP_FILE, paths.AUTOSTART_FILE, paths.ICON_DST):
     print("  ", p)
 PY
+echo "Keypad apps (open them from Tessera's Apps button):"
+PYTHONPATH="$REPO" "$PY" -c "from tessera import apps; [print('  ', p) for p in apps.install()]"
 command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6 >/dev/null 2>&1 || true
+# running KDE programs look for new icons again (otherwise the taskbar may show none until next login)
+command -v dbus-send >/dev/null 2>&1 && \
+    dbus-send --session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged int32:0 >/dev/null 2>&1 || true
 if command -v code >/dev/null 2>&1; then
     PYTHONPATH="$REPO" "$PY" -c "from tessera import vscode as V; V.install_extension(); print('   VS Code helper', V.installed_version())" \
         || echo "   (VS Code helper not installed; Tessera tries again when it starts)"
